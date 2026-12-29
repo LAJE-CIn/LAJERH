@@ -1,13 +1,15 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { doc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, updateDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import {
   ArrowLeft, ArrowRight, BookOpen, Briefcase, Check, CheckCircle2, Clock3,
-  ExternalLink, FileText, Flag, FolderOpen, Gamepad2, Image, Link2, Plus,
+  ExternalLink, FileText, Flag, FolderOpen, Gamepad2, Image, Link2, Pencil, Plus,
   RefreshCw, Sparkles, Trash2, Users
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { db, functions } from '../lib/firebase';
+import { auth, db, functions } from '../lib/firebase';
+import { NO_ROLES, ProjectRoles, loadProjectRoles, roleOf } from '../lib/projectRoles';
+import ProjectRolesPanel from './ProjectRolesPanel';
 import { parseGdd, ParsedGdd } from '../lib/gddParser';
 import { loadProjectCover, removeProjectCover, resizeCoverImage, saveProjectCover } from '../lib/projectCover';
 import { isInShowcase, publishToShowcase, removeFromShowcase } from '../lib/showcase';
@@ -27,11 +29,16 @@ interface ProjectWorkspaceProps {
   tasks: TaskItem[];
   /** Nome de quem está usando a página. Vai como autor do check-in. */
   currentUserName?: string;
+  /** Está no time, é líder ou é da diretoria. Os perfis de projectRoles somam a isto. */
   canManage: boolean;
+  /** É líder ou da diretoria: edita tudo e dá os perfis. */
   canEditProject: boolean;
+  members: Array<{ name: string; email: string }>;
+  onEdit: () => void;
   onClose: () => void;
   onProjectUpdated: (project: ProjectItem) => void;
   onTaskUpdated: (task: TaskItem) => void;
+  onTaskDeleted: (taskId: string) => void;
   onTaskCreated: (task: Omit<TaskItem, 'id'>) => void;
   onOpeningCreated: (opening: Omit<OpeningItem, 'id'>) => void;
 }
@@ -162,14 +169,28 @@ export default function ProjectWorkspace({
   openings,
   tasks,
   currentUserName,
-  canManage,
-  canEditProject,
+  canManage: inTeam,
+  canEditProject: isOwner,
+  members,
+  onEdit,
   onClose,
   onProjectUpdated,
   onTaskUpdated,
+  onTaskDeleted,
   onTaskCreated,
   onOpeningCreated
 }: ProjectWorkspaceProps) {
+  const [roles, setRoles] = useState<ProjectRoles>(NO_ROLES);
+  useEffect(() => {
+    let active = true;
+    setRoles(NO_ROLES);
+    if (project.id) loadProjectRoles(project.id).then(r => { if (active) setRoles(r); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [project.id]);
+  const myRole = roleOf(roles, auth.currentUser?.email);
+  const canEditProject = isOwner || myRole === 'editor';
+  const canManage = inTeam || canEditProject;
+  const canEditTasks = canManage || myRole === 'tarefas';
   const [tab, setTab] = useState<WorkspaceTab>('overview');
   const [taskView, setTaskView] = useState<'kanban' | 'delivery'>('kanban');
   const [taskArea, setTaskArea] = useState('Todas');
@@ -192,6 +213,8 @@ export default function ProjectWorkspace({
   const [taskAreaValue, setTaskAreaValue] = useState('');
   const [taskDeadline, setTaskDeadline] = useState('');
   const [addingTask, setAddingTask] = useState(false);
+  /** Tarefa aberta no formulário para edição. Vazio quando é uma tarefa nova. */
+  const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [showOpeningForm, setShowOpeningForm] = useState(false);
   const [devlogTitle, setDevlogTitle] = useState('');
   const [devlogSummary, setDevlogSummary] = useState('');
@@ -264,8 +287,8 @@ export default function ProjectWorkspace({
     }
   };
   const visibleTabs = useMemo(
-    () => tabs.filter(item => canManage || !['tasks', 'files'].includes(item.id)),
-    [canManage]
+    () => tabs.filter(item => item.id === 'tasks' ? canEditTasks : item.id === 'files' ? canManage : true),
+    [canManage, canEditTasks]
   );
 
   const projectOpenings = openings.filter(item => item.projectId === project.id && item.status === 'aberta');
@@ -425,9 +448,65 @@ export default function ProjectWorkspace({
     }
   };
 
-  const addTask = (event: FormEvent) => {
+  const openTaskForm = (task: TaskItem | null) => {
+    setEditingTask(task);
+    setTaskTitle(task?.title || '');
+    setTaskDelivery(task?.delivery || '');
+    setTaskPriority(task ? priorityFor(task) : 'media');
+    setTaskAreaValue(task && task.area !== 'geral' ? task.area : '');
+    setTaskDeadline(task?.deadline || '');
+    setAddingTask(true);
+    window.setTimeout(() => {
+      const field = document.querySelector<HTMLInputElement>('#new-project-task input');
+      field?.scrollIntoView({ block: 'center' });
+      field?.focus();
+    }, 0);
+  };
+  const closeTaskForm = () => {
+    setTaskTitle('');
+    setTaskDelivery('');
+    setTaskPriority('media');
+    setTaskAreaValue('');
+    setTaskDeadline('');
+    setEditingTask(null);
+    setAddingTask(false);
+  };
+
+  const deleteTask = async (task: TaskItem) => {
+    if (!task.id) return;
+    try {
+      await deleteDoc(doc(db, 'tasks', task.id));
+      onTaskDeleted(task.id);
+      if (editingTask?.id === task.id) closeTaskForm();
+      toast.success('Tarefa excluída.');
+    } catch (error) {
+      console.error(error);
+      toast.error('Não foi possível excluir a tarefa.');
+    }
+  };
+
+  const addTask = async (event: FormEvent) => {
     event.preventDefault();
     if (!taskTitle.trim()) return;
+    if (editingTask?.id) {
+      const delivery = taskDelivery.trim();
+      // Nas tarefas do quadro a descrição é a própria entrega; nas do mural ela tem texto próprio.
+      const sameText = !editingTask.deliverySpecs || editingTask.deliverySpecs === (editingTask.delivery || 'Ver critérios de entrega');
+      const patch: Partial<TaskItem> = {
+        title: taskTitle.trim(), area: taskAreaValue || 'geral', priority: taskPriority, deadline: taskDeadline, delivery,
+        ...(sameText ? { deliverySpecs: delivery || 'Ver critérios de entrega' } : {}),
+      };
+      try {
+        await updateDoc(doc(db, 'tasks', editingTask.id), patch);
+        onTaskUpdated({ ...editingTask, ...patch });
+        closeTaskForm();
+        toast.success('Tarefa atualizada.');
+      } catch (error) {
+        console.error(error);
+        toast.error('Não foi possível salvar a tarefa.');
+      }
+      return;
+    }
     onTaskCreated({
       title: taskTitle.trim(),
       projectId: project.id || '',
@@ -443,11 +522,7 @@ export default function ProjectWorkspace({
       delivery: taskDelivery.trim(),
       createdAt: Date.now()
     });
-    setTaskTitle('');
-    setTaskDelivery('');
-    setTaskAreaValue('');
-    setTaskDeadline('');
-    setAddingTask(false);
+    closeTaskForm();
   };
 
   const addOpening = (event: FormEvent<HTMLFormElement>) => {
@@ -648,10 +723,11 @@ export default function ProjectWorkspace({
           <div className="lp-head-main">
             <div>
               <h1 className="lp-title">{project.name}</h1>
-              <p className="lp-role">{canEditProject ? 'Você pode editar este projeto' : canManage ? 'Você está no time deste projeto' : 'Você vê como membro da liga'}</p>
+              <p className="lp-role">{canEditProject ? 'Você pode editar este projeto' : canManage ? 'Você está no time deste projeto' : canEditTasks ? 'Você pode editar as tarefas deste projeto' : 'Você vê como membro da liga'}</p>
             </div>
           </div>
           <div className="lp-row">
+            {canEditProject && <button className="lp-btn small primary" onClick={onEdit}><Pencil />Editar projeto</button>}
             {canEditProject && (
               inShowcase ? <>
                 <button className="lp-btn small soft" onClick={() => void toggleShowcase('update')} title="Atualiza o texto e a imagem na vitrine pública"><RefreshCw />Atualizar na vitrine</button>
@@ -816,6 +892,7 @@ export default function ProjectWorkspace({
                 }}><FileText />Copiar créditos</button>
               </div>
               <pre className="lp-credits">{creditsText}</pre>
+              {isOwner && <ProjectRolesPanel project={project} roles={roles} members={members} onChange={setRoles} />}
             </section>
           )}
 
@@ -834,18 +911,16 @@ export default function ProjectWorkspace({
                   <select aria-label="Filtrar por responsável" value={taskResponsibility} onChange={event => setTaskResponsibility(event.target.value)}>
                     {['Todos', 'Com responsável', 'Sem responsável'].map(value => <option key={value}>{value}</option>)}
                   </select>
-                  {canManage && <button className="lp-btn small primary" onClick={() => {
-                    setAddingTask(true);
-                    window.setTimeout(() => document.querySelector<HTMLInputElement>('#new-project-task input')?.focus(), 0);
-                  }}><Plus />Nova tarefa</button>}
+                  {canEditTasks && <button className="lp-btn small primary" onClick={() => openTaskForm(null)}><Plus />Nova tarefa</button>}
                 </span>
               </div>
               <p className="lp-legend"><span className="lp-chip red">Crítica</span> bloqueia o jogo <span className="lp-chip amber">Importante</span> melhora muito <span className="lp-chip blue">Polish</span> acabamento</p>
-              {canManage && addingTask && <form id="new-project-task" onSubmit={addTask} className="lp-tcard adding lp-task-form">
+              {canEditTasks && addingTask && <form id="new-project-task" onSubmit={event => void addTask(event)} className="lp-tcard adding lp-task-form">
                 <input value={taskTitle} onChange={event => setTaskTitle(event.target.value)} placeholder="O que precisa ser feito?" aria-label="Título da tarefa" required />
                 <div className="lp-sel3">
                   <select value={taskAreaValue} onChange={event => setTaskAreaValue(event.target.value)} aria-label="Área">
                     <option value="">Sem área</option>{taskAreas.map(area => <option key={area} value={area}>{area}</option>)}
+                    {taskAreaValue && !taskAreas.includes(taskAreaValue) && <option value={taskAreaValue}>{taskAreaValue}</option>}
                   </select>
                   <select value={taskPriority} onChange={event => setTaskPriority(event.target.value as TaskPriority)} aria-label="Criticidade">
                     {priorityOrder.map(priority => <option key={priority} value={priority}>{priorityLabel[priority]}</option>)}
@@ -853,7 +928,7 @@ export default function ProjectWorkspace({
                   <input type="date" value={taskDeadline} onChange={event => setTaskDeadline(event.target.value)} aria-label="Prazo" />
                 </div>
                 <input value={taskDelivery} onChange={event => setTaskDelivery(event.target.value)} placeholder="Entrega esperada" aria-label="Entrega esperada" />
-                <div className="lp-row"><button className="lp-btn small primary" type="submit"><Plus />Adicionar</button><button className="lp-btn small" type="button" onClick={() => setAddingTask(false)}>Cancelar</button></div>
+                <div className="lp-row"><button className="lp-btn small primary" type="submit">{editingTask ? <><Check />Salvar tarefa</> : <><Plus />Adicionar</>}</button><button className="lp-btn small" type="button" onClick={closeTaskForm}>Cancelar</button></div>
               </form>}
               {taskView === 'kanban' ? (
                 <div className="lp-board">
@@ -861,7 +936,7 @@ export default function ProjectWorkspace({
                     const columnTasks = filteredTasks.filter(task => taskBoardStatus(task) === column.id);
                     return <section className="lp-col" key={column.id}>
                       <h3>{column.title} <span>{columnTasks.length}</span></h3>
-                      {column.id === 'todo' && addingTask && canManage && <p className="lp-colempty">Preencha a tarefa no formulário acima.</p>}
+                      {column.id === 'todo' && addingTask && !editingTask && canEditTasks && <p className="lp-colempty">Preencha a tarefa no formulário acima.</p>}
                       {columnTasks.length ? columnTasks.map(task => {
                         const taskId = task.id || task.title;
                         const priority = priorityFor(task);
@@ -872,6 +947,8 @@ export default function ProjectWorkspace({
                             <button className={`lp-chip lp-pr ${priorityClass[priority]}`} onClick={() => void updateTaskPriority(task)} title="Clique para mudar a criticidade">{priorityLabel[priority]}</button>
                             {task.claimedBy && <span className="lp-avatar sm" title={task.claimedBy}>{initials(task.claimedBy)}</span>}
                             <span className="lp-move">
+                              <button className="lp-ib" onClick={() => openTaskForm(task)} aria-label={`Editar ${task.title}`} title="Editar tarefa"><Pencil /></button>
+                              <ConfirmDelete label={`Excluir ${task.title}`} onConfirm={() => void deleteTask(task)} />
                               {columnIndex > 0 && <button className="lp-ib" onClick={() => void moveTask(task, boardColumns[columnIndex - 1].id)} aria-label={`Mover para ${boardColumns[columnIndex - 1].title}`}><ArrowLeft /></button>}
                               {columnIndex < boardColumns.length - 1 && <button className="lp-ib" onClick={() => void moveTask(task, boardColumns[columnIndex + 1].id)} aria-label={`Mover para ${boardColumns[columnIndex + 1].title}`}><ArrowRight /></button>}
                             </span>
@@ -894,7 +971,7 @@ export default function ProjectWorkspace({
                         <span className="t">{task.title}</span><span>{task.area && <span className="lp-chip">{task.area}</span>}</span>
                         <button className={`lp-chip ${priorityClass[priorityFor(task)]}`} onClick={() => void updateTaskPriority(task)}>{priorityLabel[priorityFor(task)]}</button>
                         <span className="lp-muted">{task.claimedBy || 'Sem responsável'}</span>
-                        {canManage ? <select aria-label="Status da tarefa" value={taskBoardStatus(task)} onChange={event => void moveTask(task, event.target.value as BoardStatus)}>
+                        {canEditTasks ? <select aria-label="Status da tarefa" value={taskBoardStatus(task)} onChange={event => void moveTask(task, event.target.value as BoardStatus)}>
                           {boardColumns.map(column => <option key={column.id} value={column.id}>{column.title}</option>)}
                         </select> : <span className="lp-chip">{boardColumns.find(column => column.id === taskBoardStatus(task))?.title}</span>}
                       </div>)}

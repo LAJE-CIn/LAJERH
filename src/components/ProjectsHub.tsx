@@ -178,6 +178,8 @@ export default function ProjectsHub({
   const [editMemberCourseFilter, setEditMemberCourseFilter] = useState('all');
 
   const retainTeamMemberUids = (teamNames: string, selectedUids: string[]) => {
+    // Quem não é da diretoria não lê os cadastros: sem eles não dá para conferir, então mantém.
+    if (!registeredMembers.length) return selectedUids;
     const displayedNames = teamNames
       .split(',')
       .map(name => name.trim().replace(/\s+\([^)]*\)$/, '').toLowerCase())
@@ -521,7 +523,8 @@ export default function ProjectsHub({
     setEditingProject(p);
     setEditProjectForm({
       name: p.name || '',
-      status: p.status || 'em produção',
+      // A página do projeto grava "Em produção"; as opções deste formulário são em minúsculas.
+      status: (p.status || 'em produção').toLowerCase(),
       engine: p.engine || 'Godot',
       genre: p.genre || '',
       leader: p.leader || '',
@@ -556,11 +559,15 @@ export default function ProjectsHub({
         status: editProjectForm.status,
         engine: editProjectForm.engine || 'Godot',
         genre: editProjectForm.genre.trim() || 'Gênero indefinido',
-        leader: editProjectForm.leader.trim(),
-        leaderUid: editProjectForm.leaderUid,
-        leaderDiscord: editProjectForm.leaderDiscord.trim(),
-        responsibleDirector: editProjectForm.responsibleDirector.trim() || 'Diretoria de Projetos',
-        responsibleDirectorUid: editProjectForm.responsibleDirectorUid,
+        // Liderança, diretoria responsável e contas do time dão permissão: só a diretoria muda.
+        ...(canEditGames ? {
+          leader: editProjectForm.leader.trim(),
+          leaderUid: editProjectForm.leaderUid,
+          leaderDiscord: editProjectForm.leaderDiscord.trim(),
+          responsibleDirector: editProjectForm.responsibleDirector.trim() || 'Diretoria de Projetos',
+          responsibleDirectorUid: editProjectForm.responsibleDirectorUid,
+          teamMemberUids: editProjectForm.teamMemberUids,
+        } : {}),
         semester: editProjectForm.semester.trim() || '2026.2',
         description: editProjectForm.description.trim() || editProjectForm.elevatorPitch.trim() || 'Sem descrição cadastrada.',
         elevatorPitch: editProjectForm.elevatorPitch.trim() || editProjectForm.description.trim(),
@@ -568,7 +575,6 @@ export default function ProjectsHub({
         pilares: editProjectForm.pilares.trim(),
         targetScope: editProjectForm.targetScope.trim() || 'Protótipo jogável neste semestre',
         teamMembers: editProjectForm.teamMembers.trim() || editProjectForm.leader.trim(),
-        teamMemberUids: editProjectForm.teamMemberUids,
         coverEmoji: editProjectForm.coverEmoji || '🎮'
       };
 
@@ -1958,6 +1964,9 @@ export default function ProjectsHub({
             selectedProject.leaderUid === auth.currentUser?.uid ||
             selectedProject.responsibleDirectorUid === auth.currentUser?.uid
           )}
+          members={registeredMembers.map(m => ({ name: String(m.name || ''), email: String(m.email || '') }))}
+          onEdit={() => handleOpenEditProject(selectedProject)}
+          onTaskDeleted={taskId => setTasks(prev => prev.filter(task => task.id !== taskId))}
           onClose={() => setSelectedProject(null)}
           onProjectUpdated={updatedProject => {
             setSelectedProject(updatedProject);
@@ -2922,7 +2931,7 @@ export default function ProjectsHub({
                 <div>
                   <h3 className="text-lg font-bold text-white font-['Syne']">Editar Ficha do Jogo</h3>
                   <p className="text-xs text-emerald-400/90 font-['Space_Mono']">
-                    Modo Edição RH &bull; {editingProject.name}
+                    {canEditGames ? 'Modo Edição RH' : 'Edição da ficha'} &bull; {editingProject.name}
                   </p>
                 </div>
               </div>
@@ -2986,6 +2995,9 @@ export default function ProjectsHub({
                     <option value="em análise">Em Análise</option>
                     <option value="ideia">Ideia</option>
                     <option value="cancelado">Cancelado</option>
+                    {!['em andamento', 'em produção', 'concluído', 'pausado', 'aprovado', 'em análise', 'ideia', 'cancelado'].includes(editProjectForm.status) && (
+                      <option value={editProjectForm.status}>{editProjectForm.status}</option>
+                    )}
                   </select>
                 </div>
               </div>
@@ -3028,6 +3040,7 @@ export default function ProjectsHub({
                 </div>
               </div>
 
+              <fieldset disabled={!canEditGames} className="disabled:opacity-60 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-gray-300 font-semibold mb-1 uppercase">Líder do Projeto *</label>
@@ -3091,6 +3104,8 @@ export default function ProjectsHub({
                   </select>
                 </div>
               </div>
+              {!canEditGames && <p className="mt-2 text-gray-400">Só a diretoria muda a liderança do projeto.</p>}
+              </fieldset>
 
               <div>
                 <label className="block text-gray-300 font-semibold mb-1 uppercase">Descrição Resumida</label>

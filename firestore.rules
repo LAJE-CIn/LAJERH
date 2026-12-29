@@ -38,12 +38,28 @@ service cloud.firestore {
       return isProjectOwner(data) || isProjectTeamMember(data);
     }
 
+    // Perfis dados por e-mail em projectRoles/{projectId}.
+    function isProjectEditor(projectId) {
+      return isSignedIn() && request.auth.token.email != null && projectId is string &&
+        exists(/databases/$(database)/documents/projectRoles/$(projectId)) &&
+        request.auth.token.email.lower() in get(/databases/$(database)/documents/projectRoles/$(projectId)).data.editors;
+    }
+    function isTaskEditor(projectId) {
+      return isSignedIn() && request.auth.token.email != null && projectId is string &&
+        exists(/databases/$(database)/documents/projectRoles/$(projectId)) &&
+        request.auth.token.email.lower() in get(/databases/$(database)/documents/projectRoles/$(projectId)).data.taskEditors;
+    }
+
     function canManageProject(projectId) {
       return isAdmin() || (
         projectId is string &&
         exists(/databases/$(database)/documents/projects/$(projectId)) &&
         isProjectManager(get(/databases/$(database)/documents/projects/$(projectId)).data)
-      );
+      ) || isProjectEditor(projectId);
+    }
+
+    function canManageTasks(projectId) {
+      return canManageProject(projectId) || isTaskEditor(projectId);
     }
 
     function isRHorSuperAdmin() {
@@ -364,7 +380,7 @@ service cloud.firestore {
       return isAdmin() || (
         exists(/databases/$(database)/documents/projects/$(projectId)) &&
         isProjectOwner(get(/databases/$(database)/documents/projects/$(projectId)).data)
-      );
+      ) || isProjectEditor(projectId);
     }
 
     // Aniversários para todos os membros: só nome, "DD/MM" e função. A diretoria atualiza a partir dos cadastros.
@@ -685,22 +701,16 @@ service cloud.firestore {
     }
 
     // Capa do projeto: imagem reduzida no navegador, guardada como data URL.
-    // Todo membro vê; só admin, líder ou diretoria responsável trocam.
+    // Todo membro vê; só quem edita o projeto troca.
     match /projectCovers/{projectId} {
       allow read: if isSignedIn();
-      allow create, update: if (isAdmin() || (
-          exists(/databases/$(database)/documents/projects/$(projectId)) &&
-          isProjectOwner(get(/databases/$(database)/documents/projects/$(projectId)).data)
-        ))
+      allow create, update: if canEditProjectId(projectId)
         && incoming().keys().hasOnly(['image', 'updatedAt', 'updatedBy'])
         && incoming().image is string
         && incoming().image.size() <= 750000
         && incoming().updatedAt is number
         && incoming().updatedBy is string && incoming().updatedBy.size() <= 255;
-      allow delete: if isAdmin() || (
-        exists(/databases/$(database)/documents/projects/$(projectId)) &&
-        isProjectOwner(get(/databases/$(database)/documents/projects/$(projectId)).data)
-      );
+      allow delete: if canEditProjectId(projectId);
     }
 
     match /projects/{projectId} {
@@ -722,8 +732,33 @@ service cloud.firestore {
             'files', 'devlogs',
             'lastCheckInDate', 'lastCheckInNotes'
           ])
+          && isValidProject(incoming())
+        // Editor do projeto: tudo, menos o que dá permissão a outras pessoas.
+        || isProjectEditor(projectId)
+          && !existing().diff(incoming()).affectedKeys().hasAny([
+            'leader', 'leaderUid', 'leaderDiscord', 'responsibleDirector', 'responsibleDirectorUid', 'teamMemberUids', 'createdAt'
+          ])
           && isValidProject(incoming());
       allow delete: if isRHorSuperAdmin();
+    }
+
+    // Quem pode editar cada projeto. Só a diretoria e a liderança dão os perfis; a pessoa vê se tem um.
+    match /projectRoles/{projectId} {
+      function givesRoles() {
+        return isAdmin() || (
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          isProjectOwner(get(/databases/$(database)/documents/projects/$(projectId)).data)
+        );
+      }
+      allow get: if givesRoles() || isProjectEditor(projectId) || isTaskEditor(projectId);
+      allow list: if isAdmin();
+      allow create, update: if givesRoles()
+        && incoming().keys().hasOnly(['editors', 'taskEditors', 'updatedAt', 'updatedBy'])
+        && incoming().editors is list && incoming().editors.size() <= 50
+        && incoming().taskEditors is list && incoming().taskEditors.size() <= 50
+        && incoming().updatedAt is number
+        && incoming().updatedBy == myEmailLower();
+      allow delete: if isAdmin();
     }
 
     match /informalProjects/{projectId} {
@@ -751,12 +786,22 @@ service cloud.firestore {
 
     match /tasks/{taskId} {
       allow read: if isSignedIn();
-      allow create: if canManageProject(incoming().projectId)
+      allow create: if canManageTasks(incoming().projectId)
         && isValidId(taskId)
         && isValidTask(incoming());
-      allow update: if isSignedIn()
-        && isValidTask(incoming());
-      allow delete: if isAdmin();
+      // Quem cuida das tarefas muda tudo, menos o projeto. Os outros membros só pegam uma tarefa
+      // aberta para si e entregam a que pegaram.
+      allow update: if isValidTask(incoming()) && (
+        isAdmin()
+        || incoming().get('projectId', '') == existing().get('projectId', '') && canManageTasks(existing().get('projectId', ''))
+        || isSignedIn() && existing().status == 'aberta' && incoming().status == 'pegaram'
+          && incoming().claimedByEmail.lower() == myEmailLower()
+          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'claimedBy', 'claimedByEmail', 'claimedAt'])
+        || isSignedIn() && existing().status == 'pegaram' && incoming().status == 'entregue'
+          && existing().claimedByEmail.lower() == myEmailLower()
+          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'deliveredAt'])
+      );
+      allow delete: if isAdmin() || canManageTasks(existing().get('projectId', ''));
     }
 
     match /proposals/{proposalId} {

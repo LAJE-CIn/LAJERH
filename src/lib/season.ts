@@ -67,6 +67,9 @@ export function pastSeasons(now = Date.now()): Season[] {
 /** O ano todo, para a retrospectiva. */
 export const yearRange = (year: number): Season => ({ id: String(year), name: String(year), start: brt(year, 1), end: brt(year + 1, 1) });
 
+/** Desde sempre, para as conquistas: elas não dependem da temporada nem zeram com ela. */
+export const ALL_TIME: Season = { id: 'total', name: 'Desde sempre', start: -Infinity, end: Infinity };
+
 // ---------------------------------------------------------------- XP e níveis
 
 export const XP = { task: 30, event: 20, jam: 40, jamGame: 30, project: 40, survey: 25, thanks: 10, update: 30 };
@@ -163,6 +166,7 @@ const toTime = (value?: string | number) => {
   return typeof value === 'number' ? value : new Date(value.length === 10 ? `${value}T12:00:00-03:00` : value).getTime();
 };
 const within = (range: Season, value?: string | number) => {
+  if (range.id === ALL_TIME.id) return true; // vale até registro sem data
   const t = toTime(value);
   return !Number.isNaN(t) && t >= range.start && t < range.end;
 };
@@ -193,7 +197,7 @@ export function statsFrom(a: Activity, season: Season): SeasonStats {
     // Projetos não têm data de entrada: vale estar num projeto ativo agora.
     projects: a.projects.filter(activeProject).length,
     // A pesquisa é da temporada 2027.1, então conta mesmo respondida na pré-temporada.
-    survey: a.survey && (season.id === SURVEY_SEASON || season.id === String(FIRST_YEAR)),
+    survey: a.survey && (season.id === SURVEY_SEASON || season.id === String(FIRST_YEAR) || season.id === ALL_TIME.id),
     thanks: Math.min(THANKS_CAP, new Set(r.thanks.map(t => t.fromUid)).size),
     bonusXp: r.bonuses.reduce((sum, b) => sum + Math.min(BONUS_MAX, Math.max(0, Number(b.xp) || 0)), 0),
     updates: Math.min(UPDATE_CAP, r.updates.length),
@@ -273,13 +277,14 @@ const SECRET_KEY = 'laje_konami';
 export const secretUnlocked = () => typeof window !== 'undefined' && localStorage.getItem(SECRET_KEY) === '1';
 export const unlockSecret = () => localStorage.setItem(SECRET_KEY, '1');
 
+/** Para as conquistas da pessoa, use as estatísticas de ALL_TIME; a retrospectiva usa as do ano. */
 export function achievementsFor(s: SeasonStats): Achievement[] {
   return [
     { id: 'survey', title: 'Voz ativa', how: 'Responda a Pesquisa 2027', unlocked: s.survey },
     { id: 'task1', title: 'Primeira entrega', how: 'Entregue 1 tarefa', unlocked: s.tasks >= 1 },
     { id: 'task5', title: 'Mão na massa', how: 'Entregue 5 tarefas', unlocked: s.tasks >= 5 },
-    { id: 'event1', title: 'Primeira presença', how: 'Vá a 1 evento', unlocked: s.events >= 1 },
-    { id: 'event5', title: 'Presença garantida', how: 'Vá a 5 eventos', unlocked: s.events >= 5 },
+    { id: 'event1', title: 'Primeira presença', how: 'Registre presença em 1 evento pelo QR code', unlocked: s.events >= 1 },
+    { id: 'event5', title: 'Presença garantida', how: 'Registre presença em 5 eventos pelo QR code', unlocked: s.events >= 5 },
     { id: 'project', title: 'Em equipe', how: 'Entre num projeto', unlocked: s.projects >= 1 },
     { id: 'jam', title: 'Sobreviveu a uma jam', how: 'Entre num time de game jam', unlocked: s.jams >= 1 },
     { id: 'jamGame', title: 'Jogo entregue', how: 'Envie o jogo do seu time numa jam', unlocked: s.jamGames >= 1 },

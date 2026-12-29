@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, Briefcase, CalendarDays, CheckCircle2, Clipb
 import type { TabType } from '../App';
 import type { OpeningItem, ProjectItem, ProposalItem, TaskItem } from '../lib/projects';
 import {
-  CalendarEvent, MemberProfile, daysSince, fmtDate, isDone, isInProject, isMine,
+  CalendarEvent, MemberProfile, daysSince, fmtDate, isDone, isFreeTask, isInProject, isMine,
   loadEvents, loadMyProfile, loadMyProposals, loadOpenings, loadProjects, loadTasks, norm, openOpportunities,
 } from '../lib/portal';
 import { Empty, Loading, PageHeader, SectionTitle, Stat, btn, chip, chipColor, mono, panel } from './PortalUI';
@@ -93,7 +93,7 @@ export default function HomePanel({ user, isAdmin, onNavigate }: { user: User; i
   const upcoming = events.filter(e => new Date(e.date).getTime() >= Date.now() - 3 * 3_600_000).slice(0, 4);
   const openOpenings = openings.filter(o => o.status === 'aberta');
   const forMe = openOpenings.filter(o => matchesArea(`${o.role} ${o.description}`, profile));
-  const muralOpen = tasks.filter(t => t.status === 'aberta' && !t.boardStatus);
+  const muralOpen = tasks.filter(isFreeTask);
   const muralForMe = muralOpen.filter(t => matchesArea(`${t.area} ${t.title} ${t.deliverySpecs}`, profile));
 
   // Vagas e tarefas abertas nos últimos 7 dias, o mesmo prazo do aviso de novidade do portal.

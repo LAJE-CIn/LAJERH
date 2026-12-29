@@ -14,6 +14,7 @@ import { toast } from 'react-hot-toast';
 import { sendEventNotification } from '../lib/workspace';
 import { QrCode } from 'lucide-react';
 import AttendanceQrModal from './AttendanceQrModal';
+import EventEmailModal, { EventEmailData } from './EventEmailModal';
 import { loadPublicBirthdays, syncPublicBirthdays } from '../lib/birthdays';
 import { profileName } from '../lib/season';
 
@@ -53,6 +54,7 @@ export default function CalendarTab({ isAdmin, isRH = false, token }: CalendarPr
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [emailEvent, setEmailEvent] = useState<EventEmailData | null>(null);
   const [attendanceEventId, setAttendanceEventId] = useState<string | null>(null);
   
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -536,15 +538,15 @@ export default function CalendarTab({ isAdmin, isRH = false, token }: CalendarPr
                         const eventDate = new Date(selectedDate);
                         const [hours, minutes] = formData.time.split(':');
                         eventDate.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-                        sendEventEmail({
+                        setEmailEvent({
                           title: formData.title,
                           description: formData.description,
                           duration: formData.duration,
                           date: eventDate.toISOString()
-                        }, 'update');
+                        });
                       }}
                       className="px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-['Space_Mono'] flex items-center gap-1 cursor-pointer transition-colors"
-                      title="Abrir aba no navegador com e-mail do evento preenchido"
+                      title="Preparar no Gmail o e-mail deste evento para os membros"
                     >
                       <Mail size={13} />
                       Disparar E-mail
@@ -721,6 +723,9 @@ export default function CalendarTab({ isAdmin, isRH = false, token }: CalendarPr
             </button>
           </div>
         </div>
+      )}
+      {emailEvent && (
+        <EventEmailModal event={emailEvent} senderEmail={auth.currentUser?.email || ''} onClose={() => setEmailEvent(null)} />
       )}
       {attendanceEventId && (
         <AttendanceQrModal eventId={attendanceEventId} onClose={() => setAttendanceEventId(null)} />

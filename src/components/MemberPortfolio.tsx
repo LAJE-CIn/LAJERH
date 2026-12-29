@@ -10,7 +10,7 @@ import {
   loadEvents, loadMyProfile, loadProjects, loadTasks, norm,
 } from '../lib/portal';
 import { Empty, Loading, PageHeader, SectionTitle, Stat, btn, chip, chipColor, panel } from './PortalUI';
-import { SeasonStats, achievementsFor, loadMySeason } from '../lib/season';
+import { ALL_TIME, SeasonStats, achievementsFor, loadMySeason } from '../lib/season';
 import { AchievementGrid } from './SeasonPage';
 
 /** Funções da pessoa no projeto, tiradas de "Nome (Função)" no campo da equipe. */
@@ -32,7 +32,7 @@ export default function MemberPortfolio({ user }: { user: User }) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [season, setSeason] = useState<SeasonStats | null>(null);
+  const [lifetime, setLifetime] = useState<SeasonStats | null>(null);
 
   useEffect(() => {
     Promise.allSettled([loadMyProfile(user), loadProjects(), loadTasks(), loadEvents(), loadMyAttendance(user)]).then(([p, pr, t, e, a]) => {
@@ -42,7 +42,7 @@ export default function MemberPortfolio({ user }: { user: User }) {
       if (e.status === 'fulfilled') setEvents(e.value);
       if (a.status === 'fulfilled') setAttendance(a.value);
       setLoading(false);
-      loadMySeason(user, p.status === 'fulfilled' ? p.value?.name : undefined).then(setSeason).catch(() => undefined);
+      loadMySeason(user, p.status === 'fulfilled' ? p.value?.name : undefined, ALL_TIME).then(setLifetime).catch(() => undefined);
     });
   }, [user]);
 
@@ -101,10 +101,10 @@ export default function MemberPortfolio({ user }: { user: User }) {
       </div>
 
       <div className="space-y-10">
-        {season && (
+        {lifetime && (
           <section>
-            <SectionTitle title="Conquistas" subtitle="Da temporada atual. Desbloqueiam sozinhas conforme você participa da liga." />
-            <AchievementGrid items={achievementsFor(season)} />
+            <SectionTitle title="Conquistas" subtitle="Desbloqueiam sozinhas conforme você participa da liga." />
+            <AchievementGrid items={achievementsFor(lifetime)} />
           </section>
         )}
 

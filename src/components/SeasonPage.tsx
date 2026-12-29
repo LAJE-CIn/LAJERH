@@ -7,8 +7,8 @@ import { toast } from 'react-hot-toast';
 import type { TabType } from '../App';
 import { fmtDate, loadMyProfile } from '../lib/portal';
 import {
-  AVATARS, Achievement, FRAMES, Profile, Ranking, RankingEntry, Season, SeasonStats, XP, XP_RULES, achievementsFor, currentSeason,
-  isPreSeason, levelFor, loadMySeason, loadProfiles, loadRanking, pastSeasons, rebuildRanking, refreshRankingIfStale, saveProfileLook,
+  ALL_TIME, AVATARS, Achievement, FRAMES, Profile, Ranking, RankingEntry, Season, SeasonStats, XP, XP_RULES, achievementsFor, currentSeason,
+  isPreSeason, levelFor, loadMyActivity, loadProfiles, loadRanking, pastSeasons, rebuildRanking, refreshRankingIfStale, saveProfileLook, statsFrom,
   titlesFor, touchProfile, xpFor,
 } from '../lib/season';
 import { Empty, Loading, PageHeader, SectionTitle, btn, chip, chipColor, mono, panel } from './PortalUI';
@@ -176,6 +176,8 @@ function ProfileEditor({ user, profile, achievements, onSaved }: { user: User; p
 export default function SeasonPage({ user, isAdmin, onNavigate }: { user: User; isAdmin: boolean; onNavigate: (tab: TabType) => void }) {
   const season = useMemo(() => currentSeason(), []);
   const [stats, setStats] = useState<SeasonStats | null>(null);
+  /** Tudo o que a pessoa já fez, para as conquistas. */
+  const [lifetime, setLifetime] = useState<SeasonStats | null>(null);
   const [ranking, setRanking] = useState<Ranking | null | undefined>(undefined);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -183,7 +185,9 @@ export default function SeasonPage({ user, isAdmin, onNavigate }: { user: User; 
   const [rebuilding, setRebuilding] = useState(false);
 
   useEffect(() => {
-    loadMyProfile(user).catch(() => null).then(p => loadMySeason(user, p?.name, season)).then(s => {
+    loadMyProfile(user).catch(() => null).then(p => loadMyActivity(user, p?.name)).then(activity => {
+      const s = statsFrom(activity, season);
+      setLifetime(statsFrom(activity, ALL_TIME));
       setStats(s);
       return touchProfile(user, levelFor(xpFor(s)).number).then(setProfile);
     }).catch(err => { console.error(err); setStats(prev => prev || null); });
@@ -217,7 +221,7 @@ export default function SeasonPage({ user, isAdmin, onNavigate }: { user: User; 
 
   if (!stats || ranking === undefined) return <Loading>Carregando a temporada…</Loading>;
   const xp = xpFor(stats);
-  const achievements = achievementsFor(stats);
+  const achievements = achievementsFor(lifetime || stats);
   const myPlace = ranking?.entries.findIndex(e => e.uid && e.uid === user.uid) ?? -1;
 
   return (
@@ -309,7 +313,7 @@ export default function SeasonPage({ user, isAdmin, onNavigate }: { user: User; 
       </section>
 
       <section className="mt-10">
-        <SectionTitle title="Suas conquistas" subtitle="Também aparecem no seu portfólio." />
+        <SectionTitle title="Suas conquistas" subtitle="Contam tudo o que você já fez na LAJE e não zeram com a temporada. Também aparecem no seu portfólio." />
         <AchievementGrid items={achievements} />
       </section>
 

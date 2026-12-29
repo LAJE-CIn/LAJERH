@@ -54,6 +54,7 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { loadProjectCover } from '../lib/projectCover';
+import { isMine } from '../lib/portal';
 import { toast } from 'react-hot-toast';
 import ProjectWorkspace from './ProjectWorkspace';
 
@@ -872,7 +873,9 @@ export default function ProjectsHub({
         status: 'pegaram' as const,
         claimedBy: authorName,
         claimedByEmail: authorEmail,
-        claimedAt: Date.now()
+        claimedAt: Date.now(),
+        // Tarefa do quadro de um projeto também anda no quadro.
+        ...(task.boardStatus ? { boardStatus: 'doing' as const } : {})
       };
       await updateDoc(doc(db, 'tasks', task.id), updateData);
       
@@ -900,7 +903,8 @@ export default function ProjectsHub({
     try {
       const updateData = {
         status: 'entregue' as const,
-        deliveredAt: Date.now()
+        deliveredAt: Date.now(),
+        ...(task.boardStatus ? { boardStatus: 'done' as const } : {})
       };
       await updateDoc(doc(db, 'tasks', task.id), updateData);
       setTasks(tasks.map(t => t.id === task.id ? { ...t, ...updateData } : t));
@@ -1607,7 +1611,7 @@ export default function ProjectsHub({
               </div>
             ) : (
               filteredTasks.map(task => {
-              const isClaimedByMe = task.claimedByEmail === currentUserEmail;
+              const isClaimedByMe = !!auth.currentUser && isMine(task, auth.currentUser);
               const isAvailable = task.status === 'aberta';
 
               return (
@@ -1648,12 +1652,15 @@ export default function ProjectsHub({
                   </div>
 
                   <div className="pt-3 border-t border-gray-800/80 space-y-2">
-                    {task.status === 'aberta' && (
+                    {task.status === 'aberta' && task.claimedBy && !isClaimedByMe && (
+                      <p className="text-[11px] font-['Space_Mono'] text-amber-300">Responsável: <strong>{task.claimedBy}</strong></p>
+                    )}
+                    {task.status === 'aberta' && (!task.claimedBy || isClaimedByMe) && (
                       <button
                         onClick={() => handleClaimTask(task)}
                         className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-gray-950 font-bold text-xs font-['Space_Mono'] transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                       >
-                        <UserPlus size={14} /> Pegar Esta Tarefa
+                        <UserPlus size={14} /> {isClaimedByMe ? 'Começar esta tarefa' : 'Pegar Esta Tarefa'}
                       </button>
                     )}
 
@@ -1964,7 +1971,7 @@ export default function ProjectsHub({
             selectedProject.leaderUid === auth.currentUser?.uid ||
             selectedProject.responsibleDirectorUid === auth.currentUser?.uid
           )}
-          members={registeredMembers.map(m => ({ name: String(m.name || ''), email: String(m.email || '') }))}
+          members={registeredMembers.filter(m => m.status !== 'Ex-membro').map(m => ({ name: String(m.name || ''), email: String(m.email || '') }))}
           onEdit={() => handleOpenEditProject(selectedProject)}
           onTaskDeleted={taskId => setTasks(prev => prev.filter(task => task.id !== taskId))}
           onClose={() => setSelectedProject(null)}

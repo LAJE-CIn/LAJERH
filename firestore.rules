@@ -790,16 +790,23 @@ service cloud.firestore {
         && isValidId(taskId)
         && isValidTask(incoming());
       // Quem cuida das tarefas muda tudo, menos o projeto. Os outros membros só pegam uma tarefa
-      // aberta para si e entregam a que pegaram.
+      // aberta e sem responsável (ou que já é deles) e entregam a que está com eles.
+      function isMyTask() {
+        return existing().get('claimedByUid', '') == request.auth.uid
+          || myEmailLower() != '' && existing().get('claimedByEmail', '').lower() == myEmailLower();
+      }
       allow update: if isValidTask(incoming()) && (
         isAdmin()
         || incoming().get('projectId', '') == existing().get('projectId', '') && canManageTasks(existing().get('projectId', ''))
         || isSignedIn() && existing().status == 'aberta' && incoming().status == 'pegaram'
+          && (existing().get('claimedBy', '') == '' || isMyTask())
           && incoming().claimedByEmail.lower() == myEmailLower()
-          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'claimedBy', 'claimedByEmail', 'claimedAt'])
+          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'boardStatus', 'claimedBy', 'claimedByEmail', 'claimedAt'])
+          && incoming().get('boardStatus', 'doing') == 'doing'
         || isSignedIn() && existing().status == 'pegaram' && incoming().status == 'entregue'
-          && existing().claimedByEmail.lower() == myEmailLower()
-          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'deliveredAt'])
+          && isMyTask()
+          && existing().diff(incoming()).affectedKeys().hasOnly(['status', 'boardStatus', 'deliveredAt'])
+          && incoming().get('boardStatus', 'done') == 'done'
       );
       allow delete: if isAdmin() || canManageTasks(existing().get('projectId', ''));
     }

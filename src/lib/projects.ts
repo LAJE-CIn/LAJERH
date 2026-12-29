@@ -96,6 +96,8 @@ export interface TaskItem {
   status: 'aberta' | 'pegaram' | 'entregue' | 'cancelada';
   claimedBy?: string;
   claimedByEmail?: string;
+  /** Conta de quem foi escolhido como responsável, quando não se sabe o e-mail. */
+  claimedByUid?: string;
   claimedAt?: number;
   deliveredAt?: number;
   boardStatus?: 'todo' | 'doing' | 'done';

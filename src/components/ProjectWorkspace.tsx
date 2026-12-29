@@ -9,6 +9,9 @@ import {
 import { toast } from 'react-hot-toast';
 import { auth, db, functions } from '../lib/firebase';
 import { NO_ROLES, ProjectRoles, loadProjectRoles, roleOf } from '../lib/projectRoles';
+import { assigneeOptions } from '../lib/assignees';
+import { norm } from '../lib/portal';
+import { loadProfiles } from '../lib/season';
 import ProjectRolesPanel from './ProjectRolesPanel';
 import { parseGdd, ParsedGdd } from '../lib/gddParser';
 import { loadProjectCover, removeProjectCover, resizeCoverImage, saveProjectCover } from '../lib/projectCover';
@@ -212,6 +215,11 @@ export default function ProjectWorkspace({
   const [taskPriority, setTaskPriority] = useState<TaskPriority>('media');
   const [taskAreaValue, setTaskAreaValue] = useState('');
   const [taskDeadline, setTaskDeadline] = useState('');
+  const [taskAssignee, setTaskAssignee] = useState('');
+  const [profiles, setProfiles] = useState<Array<{ uid: string; name: string }>>([]);
+  useEffect(() => {
+    if (canEditTasks) loadProfiles().then(setProfiles).catch(() => undefined);
+  }, [canEditTasks]);
   const [addingTask, setAddingTask] = useState(false);
   /** Tarefa aberta no formulário para edição. Vazio quando é uma tarefa nova. */
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
@@ -297,6 +305,8 @@ export default function ProjectWorkspace({
     () => parseTeam(project.teamMembers, project.leader),
     [project.teamMembers, project.leader]
   );
+  const assignees = useMemo(() => assigneeOptions(teamMembers.map(m => m.name), members, profiles), [teamMembers, members, profiles]);
+  const chosen = assignees.find(a => a.name === taskAssignee);
   /** Créditos: equipe com funções + quem entregou tarefas (do quadro ou do mural) e não está na equipe. */
   const creditsText = useMemo(() => {
     const lines: string[] = [project.name.toUpperCase(), 'Um jogo da LAJE (Liga Acadêmica de Jogos Eletrônicos, CIn UFPE)', ''];
@@ -455,6 +465,8 @@ export default function ProjectWorkspace({
     setTaskPriority(task ? priorityFor(task) : 'media');
     setTaskAreaValue(task && task.area !== 'geral' ? task.area : '');
     setTaskDeadline(task?.deadline || '');
+    // Usa o nome como está na lista, para a opção aparecer marcada.
+    setTaskAssignee(assignees.find(a => norm(a.name) === norm(task?.claimedBy))?.name || task?.claimedBy || '');
     setAddingTask(true);
     window.setTimeout(() => {
       const field = document.querySelector<HTMLInputElement>('#new-project-task input');
@@ -468,8 +480,23 @@ export default function ProjectWorkspace({
     setTaskPriority('media');
     setTaskAreaValue('');
     setTaskDeadline('');
+    setTaskAssignee('');
     setEditingTask(null);
     setAddingTask(false);
+  };
+
+  /** Campos do responsável. Sem mudança, mantém a conta que já estava na tarefa. */
+  const assigneePatch = (task: TaskItem | null): Partial<TaskItem> => {
+    if (norm(taskAssignee) === norm(task?.claimedBy)) return {};
+    // No mural não há "A fazer": com responsável a tarefa está com alguém; sem, volta a ficar livre.
+    const mural = task && !task.boardStatus && !['entregue', 'cancelada'].includes(task.status);
+    return {
+      claimedBy: taskAssignee,
+      claimedByEmail: chosen?.email || '',
+      claimedByUid: chosen?.uid || '',
+      ...(taskAssignee ? { claimedAt: Date.now() } : {}),
+      ...(mural ? { status: taskAssignee ? 'pegaram' as const : 'aberta' as const } : {}),
+    };
   };
 
   const deleteTask = async (task: TaskItem) => {
@@ -494,6 +521,7 @@ export default function ProjectWorkspace({
       const sameText = !editingTask.deliverySpecs || editingTask.deliverySpecs === (editingTask.delivery || 'Ver critérios de entrega');
       const patch: Partial<TaskItem> = {
         title: taskTitle.trim(), area: taskAreaValue || 'geral', priority: taskPriority, deadline: taskDeadline, delivery,
+        ...assigneePatch(editingTask),
         ...(sameText ? { deliverySpecs: delivery || 'Ver critérios de entrega' } : {}),
       };
       try {
@@ -520,6 +548,7 @@ export default function ProjectWorkspace({
       boardStatus: 'todo',
       priority: taskPriority,
       delivery: taskDelivery.trim(),
+      ...assigneePatch(null),
       createdAt: Date.now()
     });
     closeTaskForm();
@@ -926,7 +955,16 @@ export default function ProjectWorkspace({
                     {priorityOrder.map(priority => <option key={priority} value={priority}>{priorityLabel[priority]}</option>)}
                   </select>
                   <input type="date" value={taskDeadline} onChange={event => setTaskDeadline(event.target.value)} aria-label="Prazo" />
+                  <select value={taskAssignee} onChange={event => setTaskAssignee(event.target.value)} aria-label="Responsável">
+                    <option value="">Sem responsável</option>
+                    {taskAssignee && !chosen && <option value={taskAssignee}>{taskAssignee}</option>}
+                    <optgroup label="Equipe do projeto">{assignees.filter(a => a.team).map(a => <option key={a.name} value={a.name}>{a.name}</option>)}</optgroup>
+                    <optgroup label="Outros membros">{assignees.filter(a => !a.team).map(a => <option key={a.name} value={a.name}>{a.name}</option>)}</optgroup>
+                  </select>
                 </div>
+                {chosen && !chosen.email && !chosen.uid && norm(taskAssignee) !== norm(editingTask?.claimedBy) && (
+                  <p className="lp-muted" role="status">Não achei a conta de {chosen.name}. O nome aparece na tarefa, mas ela não entra no painel da pessoa nem vale XP.</p>
+                )}
                 <input value={taskDelivery} onChange={event => setTaskDelivery(event.target.value)} placeholder="Entrega esperada" aria-label="Entrega esperada" />
                 <div className="lp-row"><button className="lp-btn small primary" type="submit">{editingTask ? <><Check />Salvar tarefa</> : <><Plus />Adicionar</>}</button><button className="lp-btn small" type="button" onClick={closeTaskForm}>Cancelar</button></div>
               </form>}

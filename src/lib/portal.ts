@@ -94,7 +94,7 @@ export function openOpportunities(openings: OpeningItem[], tasks: TaskItem[]): O
       id: `vaga-${o.id}`, kind: 'vaga', title: o.role, project: o.projectName, description: o.description || '', beginners: !!o.acceptsBeginners,
       detail: o.estimatedTime ? `Tempo: ${o.estimatedTime}` : '', createdAt: Number(o.openedAt) || 0,
     })),
-    ...tasks.filter(t => t.status === 'aberta' && !t.boardStatus).map((t): Opportunity => ({
+    ...tasks.filter(isFreeTask).map((t): Opportunity => ({
       id: `tarefa-${t.id}`, kind: 'tarefa', title: t.title, project: t.projectName, description: t.deliverySpecs || '', beginners: !!t.beginnerFriendly,
       detail: t.deadline ? `Prazo: ${fmtDate(t.deadline) || t.deadline}` : '', createdAt: Number(t.createdAt) || 0,
     })),
@@ -173,4 +173,6 @@ export function durationHours(duration?: string) {
 }
 
 export const isDone = (t: TaskItem) => t.status === 'entregue' || t.boardStatus === 'done';
-export const isMine = (t: TaskItem, user: User) => sameEmail(t.claimedByEmail, user.email);
+export const isMine = (t: TaskItem, user: User) => sameEmail(t.claimedByEmail, user.email) || (!!t.claimedByUid && t.claimedByUid === user.uid);
+/** Tarefa do mural que qualquer membro pode pegar: aberta, fora do quadro interno e sem responsável. */
+export const isFreeTask = (t: TaskItem) => t.status === 'aberta' && !t.boardStatus && !t.claimedBy;

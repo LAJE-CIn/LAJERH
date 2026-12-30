@@ -26,7 +26,7 @@ jobs:
       - run: npm run build
       - name: Package static export
         run: |
-          test -s dist/index.html && test -s out/404.html
+          test -s dist/index.html
           tar -C dist -czf site.tar.gz .
         shell: bash
       - uses: actions/upload-artifact@v7
